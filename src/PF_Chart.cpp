@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -54,6 +55,15 @@ using namespace std::string_literals;
 #include "PF_Column.h"
 #include "PF_Signals.h"
 #include "utilities.h"
+
+namespace
+{
+double NormalizeDisplayPrice(double value)
+{
+    constexpr auto kScale = 1'000'000.0;
+    return std::round(value * kScale) / kScale;
+}
+}  // namespace
 
 //--------------------------------------------------------------------------------------
 //       Class:  PF_Chart
@@ -406,7 +416,7 @@ std::optional<StreamedPrices> PF_Chart::BuildChartFromCSVStream(std::istream *in
         {
             streamed_prices.timestamp_seconds_.push_back(
                 std::chrono::duration_cast<std::chrono::seconds>(timept.time_since_epoch()).count());
-            streamed_prices.price_.push_back(dec2dbl(new_value));
+            streamed_prices.price_.push_back(NormalizeDisplayPrice(dec2dbl(new_value)));
             streamed_prices.signal_type_.push_back(chart_changed == PF_Column::Status::e_AcceptedWithSignal
                                                        ? std::to_underlying(GetSignals().back().signal_type_)
                                                        : 0);
@@ -502,7 +512,7 @@ std::optional<StreamedPrices> PF_Chart::BuildChartFromPricesDB(const PF_DB::DB_P
             {
                 streamed_prices.timestamp_seconds_.push_back(
                     std::chrono::duration_cast<std::chrono::seconds>(tp.time_since_epoch()).count());
-                streamed_prices.price_.push_back(dec2dbl(new_price));
+                streamed_prices.price_.push_back(NormalizeDisplayPrice(dec2dbl(new_price)));
                 streamed_prices.signal_type_.push_back(chart_changed == PF_Column::Status::e_AcceptedWithSignal
                                                            ? std::to_underlying(GetSignals().back().signal_type_)
                                                            : 0);

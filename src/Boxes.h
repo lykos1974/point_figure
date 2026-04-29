@@ -36,6 +36,7 @@
 #include <deque>
 #include <format>
 #include <iterator>
+#include <optional>
 
 #include <json/json.h>
 
@@ -96,6 +97,7 @@ class Boxes
     [[nodiscard]] Json::Value ToJSON() const;
 
     [[nodiscard]] size_t Distance(const Box& from, const Box& to) const;
+    [[nodiscard]] std::optional<int64_t> PriceToBoxIndex(const decimal::Decimal& price) const;
 
     // ====================  MUTATORS      =======================================
 

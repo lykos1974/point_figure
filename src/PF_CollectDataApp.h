@@ -238,12 +238,14 @@ class PF_CollectDataApp
     {
         e_unknown,
         e_Eodhd,
-        e_Tiingo
+        e_Tiingo,
+        e_Mexc
     };
 
     std::string quote_data_source_i_;
     std::string api_key_Tiingo_;
     std::string api_key_Eodhd_;
+    std::string api_key_Mexc_;
     std::string destination_i_;
     std::string interval_i_;
     std::string mode_i_;
