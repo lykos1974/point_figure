@@ -46,6 +46,7 @@
 #include <decimal.hh>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -276,7 +277,10 @@ class PF_Chart
     // for Python - value as floating point and time in seconds
     PF_Column::Status AddValue(double new_value, int64_t the_time)
     {
-        return AddValue(dbl2dec(new_value), PF_Column::TmPt{std::chrono::seconds(the_time)});
+        // Keep conversion policy-free here: convert with full double precision and
+        // let chart/box logic decide thresholds.
+        return AddValue(decimal::Decimal{std::format("{:.{}g}", new_value, std::numeric_limits<double>::max_digits10)},
+                        PF_Column::TmPt{std::chrono::seconds(the_time)});
     }
     std::optional<StreamedPrices> BuildChartFromCSVStream(
         std::istream *input_data, std::string_view date_format, std::string_view delim,

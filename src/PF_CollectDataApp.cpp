@@ -64,6 +64,7 @@ namespace vws = std::ranges::views;
 
 #include "ConstructChartGraphic.h"
 #include "Eodhd.h"
+#include "Mexc.h"
 #include "PF_Chart.h"
 #include "PF_CollectDataApp.h"
 #include "PF_Column.h"
@@ -77,6 +78,15 @@ using namespace std::string_literals;
 using namespace std::chrono_literals;
 
 bool PF_CollectDataApp::had_signal_ = false;
+
+namespace
+{
+double NormalizeDisplayPrice(double value)
+{
+    constexpr auto kScale = 1'000'000.0;
+    return std::round(value * kScale) / kScale;
+}
+}  // namespace
 
 // code from "The C++ Programming Language" 4th Edition. p. 1243.
 
@@ -471,6 +481,10 @@ bool PF_CollectDataApp::CheckArgs()
         BOOST_ASSERT_MSG(fs::exists(tiingo_api_key_),
                          std::format("\nCan't find tiingo api key file: {}", tiingo_api_key_).c_str());
     }
+    else if (quote_data_source_i_ == "Mexc")
+    {
+        streaming_data_source_ = StreamingSource::e_Mexc;
+    }
 
     BOOST_ASSERT_MSG(max_columns_for_graph_ >= -1, "\nmax-graphic-cols must be >= -1.");
 
@@ -629,6 +643,10 @@ std::tuple<int, int, int> PF_CollectDataApp::Run()
         {
             std::ifstream key_file(eodhd_api_key_);
             key_file >> api_key_Eodhd_;
+        }
+        else if (streaming_data_source_ == StreamingSource::e_Mexc)
+        {
+            api_key_Mexc_.clear();
         }
     }
 
@@ -1144,7 +1162,11 @@ Decimal PF_CollectDataApp::ComputeATRForChart(const std::string &symbol) const
     }
     else
     {
-        // just 2 options for now
+        if (streaming_data_source_ == StreamingSource::e_Mexc)
+        {
+            throw std::runtime_error("ATR calculation from Mexc is not implemented yet.");
+        }
+        // default: Tiingo
         history_getter = std::make_unique<Tiingo>(Tiingo::Host{quote_host_name_}, Tiingo::Port{quote_host_port_},
                                                   Tiingo::APIKey{api_key_Tiingo_}, Tiingo::Prefix{});
     }
@@ -1333,9 +1355,10 @@ void PF_CollectDataApp::CollectStreamingData()
     // it down cleanly. so, a little bit of C...(taken from "Advanced Unix
     // Programming" by Warren W. Gay, p. 317)
 
-    std::cout << std::format("starting {} streaming.",
-                             streaming_data_source_ == StreamingSource::e_Eodhd ? "Eodhd" : "Tiingo")
-              << std::endl;
+    const auto stream_name = streaming_data_source_ == StreamingSource::e_Eodhd
+                                 ? "Eodhd"
+                                 : (streaming_data_source_ == StreamingSource::e_Mexc ? "Mexc" : "Tiingo");
+    std::cout << std::format("starting {} streaming.", stream_name) << std::endl;
 
     // ok, get ready to handle keyboard interrupts, if any.
 
@@ -1382,9 +1405,16 @@ void PF_CollectDataApp::CollectStreamingData()
             }
             else
             {
-                // just 2 options for now
-                quotes = std::make_unique<Tiingo>(Tiingo::Host{streaming_host_name_}, Tiingo::Port{quote_host_port_},
-                                                  Tiingo::APIKey{api_key_Tiingo_}, Tiingo::Prefix{"/iex"});
+                if (streaming_data_source_ == StreamingSource::e_Mexc)
+                {
+                    quotes = std::make_unique<Mexc>(Mexc::Host{streaming_host_name_}, Mexc::Port{quote_host_port_},
+                                                    Mexc::APIKey{api_key_Mexc_}, Mexc::Prefix{"/ws"});
+                }
+                else
+                {
+                    quotes = std::make_unique<Tiingo>(Tiingo::Host{streaming_host_name_}, Tiingo::Port{quote_host_port_},
+                                                      Tiingo::APIKey{api_key_Tiingo_}, Tiingo::Prefix{"/iex"});
+                }
             }
 
             quotes->UseSymbols(symbol_list_);
@@ -1407,7 +1437,7 @@ void PF_CollectDataApp::CollectStreamingData()
         catch (std::exception &e)
         {
             spdlog::error(std::format("Problem with {} streaming. Message: {}",
-                                      streaming_data_source_ == StreamingSource::e_Eodhd ? "Eodhd" : "Tiingo",
+                                      stream_name,
                                       e.what()));
             had_signal_ = true;
         }
@@ -1437,9 +1467,16 @@ void PF_CollectDataApp::ProcessStreamedData(bool *had_signal, std::mutex *data_m
     }
     else
     {
-        // just 2 options for now
-        streamer = std::make_unique<Tiingo>(Tiingo::Host{streaming_host_name_}, Tiingo::Port{quote_host_port_},
-                                            Tiingo::APIKey{api_key_Tiingo_}, Tiingo::Prefix{"/iex"});
+        if (streaming_data_source_ == StreamingSource::e_Mexc)
+        {
+            streamer = std::make_unique<Mexc>(Mexc::Host{streaming_host_name_}, Mexc::Port{quote_host_port_},
+                                              Mexc::APIKey{api_key_Mexc_}, Mexc::Prefix{"/ws"});
+        }
+        else
+        {
+            streamer = std::make_unique<Tiingo>(Tiingo::Host{streaming_host_name_}, Tiingo::Port{quote_host_port_},
+                                                Tiingo::APIKey{api_key_Tiingo_}, Tiingo::Prefix{"/iex"});
+        }
     }
     while (true)
     {
@@ -1613,14 +1650,14 @@ void PF_CollectDataApp::CollectStreamedData(const RemoteDataSource::PF_Data &upd
         if (new_time_stamp > streamed_prices_[update.ticker_].timestamp_seconds_.back())
         {
             streamed_prices_[update.ticker_].timestamp_seconds_.push_back(new_time_stamp);
-            streamed_prices_[update.ticker_].price_.push_back(dec2dbl(update.last_price_));
+            streamed_prices_[update.ticker_].price_.push_back(NormalizeDisplayPrice(dec2dbl(update.last_price_)));
             streamed_prices_[update.ticker_].signal_type_.push_back(std::to_underlying(new_signal));
         }
         else
         {
             // we just update our previous value for this second
 
-            streamed_prices_[update.ticker_].price_.back() = dec2dbl(update.last_price_);
+            streamed_prices_[update.ticker_].price_.back() = NormalizeDisplayPrice(dec2dbl(update.last_price_));
             if (new_signal != PF_SignalType::e_unknown)
             {
                 streamed_prices_[update.ticker_].signal_type_.back() = std::to_underlying(new_signal);
@@ -1630,13 +1667,13 @@ void PF_CollectDataApp::CollectStreamedData(const RemoteDataSource::PF_Data &upd
     else
     {
         streamed_prices_[update.ticker_].timestamp_seconds_.push_back(new_time_stamp);
-        streamed_prices_[update.ticker_].price_.push_back(dec2dbl(update.last_price_));
+        streamed_prices_[update.ticker_].price_.push_back(NormalizeDisplayPrice(dec2dbl(update.last_price_)));
         streamed_prices_[update.ticker_].signal_type_.push_back(std::to_underlying(new_signal));
     }
 
     // simple update for summary
 
-    streamed_summary_[update.ticker_].latest_price_ = dec2dbl(update.last_price_);
+    streamed_summary_[update.ticker_].latest_price_ = NormalizeDisplayPrice(dec2dbl(update.last_price_));
 
 }  // -----  end of method PF_CollectDataApp::CollectEodhdStreamedData  -----
 

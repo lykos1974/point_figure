@@ -139,6 +139,21 @@ size_t Boxes::Distance(const Box& from, const Box& to) const
     return rng::distance(y, x);
 }  // -----  end of method Boxes::Distance  -----
 
+std::optional<int64_t> Boxes::PriceToBoxIndex(const decimal::Decimal& price) const
+{
+    // Diagnostic helper for deterministic grid checks.
+    // Percent scaling uses non-linear box steps so an integer index from division
+    // is not meaningful there.
+    if (box_scale_ == BoxScale::e_Percent)
+    {
+        return std::nullopt;
+    }
+
+    const auto snapped_box = RoundDownToNearestBox(price);
+    const auto q = snapped_box.divmod(runtime_box_size_).first;
+    return static_cast<int64_t>(q.to_int64());
+}
+
 Boxes::Box Boxes::FindBox(const decimal::Decimal& new_value)
 {
     if (boxes_.empty())
